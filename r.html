@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0E1211">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Venue request · Pulse</title>
+<link rel="icon" href="icon.png"><link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="share.css">
+<style>
+  .rows { display:grid; gap:10px; margin-top:16px; }
+  .row small { display:block; color:var(--muted); font-size:11px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; }
+  .row span { overflow-wrap:anywhere; }
+  .sig { display:block; font-size:14px; font-weight:600; margin-top:6px; }
+  .ok { color:#5FC28A; } .warn { color:#E5636B; }
+  textarea { width:100%; margin-top:16px; background:var(--card2); border:0; border-radius:12px; color:var(--ink);
+             font:inherit; padding:10px 12px; min-height:70px; }
+  button.get { width:100%; border:0; font:inherit; font-weight:700; cursor:pointer; }
+  button.get:disabled { opacity:.5; }
+  .done { text-align:center; padding:34px 0 8px; font-size:18px; font-weight:700; }
+  .brand { display:flex; align-items:center; gap:10px; margin:4px 4px 16px; font-weight:700; font-size:20px; }
+  .brand img { width:36px; height:36px; border-radius:9px; }
+  .foot { color:var(--muted); font-size:12.5px; text-align:center; margin-top:18px; line-height:1.5; }
+  .foot a { color:var(--gold); text-decoration:none; }
+</style>
+</head>
+<body>
+<main>
+  <div class="brand"><img src="icon.png" alt="">pulse</div>
+  <div id="app"><p class="empty">Loading…</p></div>
+  <p class="foot">Something wrong or a question? Write to <a href="mailto:info@mypulse.events">info@mypulse.events</a>.</p>
+</main>
+<script src="share.js"></script>
+<script>
+  // Approve or reject one venue claim from the email. The token in the link is checked by the
+  // database (signed, 7 days, this claim only); nothing happens until "Confirm" is tapped.
+  const { esc, rpc } = Pulse;
+  const app = document.getElementById("app");
+  const q = new URLSearchParams(location.search);
+  const token = q.get("t") || "";
+  const approve = q.get("a") !== "reject";
+
+  const row = (label, value) => value ? `<div class="row"><small>${esc(label)}</small><span>${esc(value)}</span></div>` : "";
+  const fail = text => { app.innerHTML = `<section class="head"><div class="done">${esc(text)}</div></section>`; };
+
+  async function load() {
+    let info;
+    try { info = (await rpc("review_claim_info", { token }))[0]; } catch { return fail("Couldn't load this request. Try again in a moment."); }
+    if (!info) return fail("This link is invalid or has expired (links work for 7 days). Decide in the app instead: Profile → Venue requests.");
+    if (info.status !== "pending") return fail(`Already decided: ${info.status === "verified" ? "verified" : "rejected"}.`);
+    app.innerHTML = `
+      <section class="head">
+        <div class="kicker" style="margin-top:2px">${approve ? "APPROVE" : "REJECT"} THIS VENUE REQUEST?</div>
+        <h1>${esc(info.name)}</h1>
+        <div class="sub">${esc([info.city, info.address].filter(Boolean).join(" · "))}${info.venue_id ? "" : " · new venue"}</div>
+        <span class="sig ${info.domain_match ? "ok" : "warn"}">${info.domain_match ? "✓ Email domain matches the website" : "⚠ Email domain doesn't match the website"}</span>
+        ${info.venue_taken ? `<span class="sig warn">⚠ This venue already has a verified owner</span>` : ""}
+        <div class="rows">
+          ${row("Signed in as", `${info.account_email || "–"} (${info.signed_in_with})`)}
+          ${row("Contact email", info.contact_email)}
+          ${row("Role", info.role)}
+          ${row("Website", info.website)}
+          ${row("Proof", info.proof)}
+        </div>
+        ${approve ? "" : `<textarea id="note" maxlength="300" placeholder="Reason for the venue (optional)"></textarea>`}
+        <button class="get ${approve ? "" : "alt"}" id="go" ${approve && info.venue_taken ? "disabled" : ""}>
+          ${approve ? "Confirm: approve" : "Confirm: reject"}</button>
+        <a class="get alt" href="${esc(location.pathname + "?t=" + encodeURIComponent(token) + "&a=" + (approve ? "reject" : "approve"))}">
+          ${approve ? "Reject instead" : "Approve instead"}</a>
+        <p class="note">${approve ? "The venue gets an email and its Venue Studio opens." : "The venue gets an email with your reason."}</p>
+      </section>`;
+    document.getElementById("go").onclick = decide;
+  }
+
+  async function decide() {
+    const go = document.getElementById("go");
+    go.disabled = true; go.textContent = "…";
+    const note = document.getElementById("note")?.value || null;
+    let result;
+    try { result = await rpc("review_claim", { token, approve, note }); } catch { go.disabled = false; go.textContent = "Try again"; return; }
+    fail({ verified: "Approved ✓ The venue has been told.", rejected: "Rejected. The venue has been told.",
+           venue_taken: "Not approved: this venue already has a verified owner.",
+           already_decided: "Someone already decided this one.",
+           invalid_link: "This link is invalid or has expired." }[result] || "Something went wrong. Try in the app.");
+  }
+
+  load();
+</script>
+</body>
+</html>
