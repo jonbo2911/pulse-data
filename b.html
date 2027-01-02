@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0E1211">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Boost request · Pulse</title>
+<link rel="icon" href="icon.png"><link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="share.css">
+<style>
+  .rows { display:grid; gap:10px; margin-top:16px; }
+  .row small { display:block; color:var(--muted); font-size:11px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; }
+  .row span { overflow-wrap:anywhere; }
+  .sig { display:block; font-size:14px; font-weight:600; margin-top:6px; }
+  .ok { color:#5FC28A; } .warn { color:#E5636B; }
+  textarea { width:100%; margin-top:16px; background:var(--card2); border:0; border-radius:12px; color:var(--ink);
+             font:inherit; padding:10px 12px; min-height:70px; }
+  button.get { width:100%; border:0; font:inherit; font-weight:700; cursor:pointer; }
+  button.get:disabled { opacity:.5; }
+  .done { text-align:center; padding:34px 0 8px; font-size:18px; font-weight:700; }
+  .brand { display:flex; align-items:center; gap:10px; margin:4px 4px 16px; font-weight:700; font-size:20px; }
+  .brand img { width:36px; height:36px; border-radius:9px; }
+  .foot { color:var(--muted); font-size:12.5px; text-align:center; margin-top:18px; line-height:1.5; }
+  .foot a { color:var(--gold); text-decoration:none; }
+</style>
+</head>
+<body>
+<main>
+  <div class="brand"><img src="icon.png" alt="">pulse</div>
+  <div id="app"><p class="empty">Loading…</p></div>
+  <p class="foot">Something wrong or a question? Write to <a href="mailto:info@mypulse.events">info@mypulse.events</a>.</p>
+</main>
+<script src="share.js"></script>
+<script>
+  // Go live or cancel one boost from the email. The token in the link is checked by the database
+  // (signed, 7 days, this boost only); nothing happens until "Confirm" is tapped.
+  const { esc, rpc } = Pulse;
+  const app = document.getElementById("app");
+  const q = new URLSearchParams(location.search);
+  const token = q.get("t") || "";
+  const live = q.get("a") !== "cancel";
+  const AUD = { category: "Into the category", fans: "Their fans", new: "New people", similar: "Fans of similar venues",
+                active: "Very active users", free: "Free-event lovers", tickets: "Ticket buyers",
+                young: "Age 18–25", mid: "Age 26–35", older: "Age 36+" };
+
+  const row = (label, value) => value ? `<div class="row"><small>${esc(label)}</small><span>${esc(value)}</span></div>` : "";
+  const fail = text => { app.innerHTML = `<section class="head"><div class="done">${esc(text)}</div></section>`; };
+  const when = iso => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Brussels" });
+
+  async function title(id) {
+    try {
+      const city = await (await fetch("brussels.json", { cache: "force-cache" })).json();
+      const e = (city.events || []).find(x => x.id === id);
+      return e ? (e.title?.en || e.title?.fr || e.title?.nl || e.title || id) : id;
+    } catch { return id; }
+  }
+
+  async function load() {
+    let info;
+    try { info = (await rpc("review_boost_info", { token }))[0]; } catch { return fail("Couldn't load this boost. Try again in a moment."); }
+    if (!info) return fail("This link is invalid or has expired (links work for 7 days). Decide in the app instead: Profile → Admin dashboard → Boosts.");
+    if (info.status !== "requested") return fail(`Already decided: ${info.status === "active" ? "live" : info.status}.`);
+    const who = (info.audience?.who || []).map(k => AUD[k] || k).join(" + ") || "Everyone nearby";
+    app.innerHTML = `
+      <section class="head">
+        <div class="kicker" style="margin-top:2px">${live ? "PUT THIS BOOST LIVE?" : "CANCEL THIS BOOST?"}</div>
+        <h1 id="t">${esc(info.event_id)}</h1>
+        <div class="sub">${esc(info.venue)} · €${Math.round(info.price_cents / 100)}</div>
+        <div class="rows">
+          ${row("Kind", info.kind === "notify" ? "Spotlight + notification" : "Spotlight")}
+          ${row("Runs", when(info.starts_at) + " → " + when(info.ends_at))}
+          ${row("Radius", info.radius_km + " km")}
+          ${row("Audience", who)}
+          ${row("Requested by", info.requested_by)}
+        </div>
+        <button class="get ${live ? "" : "alt"}" id="go">${live ? "Confirm: go live" : "Confirm: cancel"}</button>
+        <a class="get alt" href="${esc(location.pathname + "?t=" + encodeURIComponent(token) + "&a=" + (live ? "cancel" : "live"))}">
+          ${live ? "Cancel instead" : "Go live instead"}</a>
+        <p class="note">${live ? "It shows in the app at once (if it already started, it runs its full length from now), and the venue gets an email." : "The venue gets an email that it won't run."}</p>
+      </section>`;
+    document.getElementById("go").onclick = decide;
+    title(info.event_id).then(t => { const h = document.getElementById("t"); if (h) h.textContent = t; });
+  }
+
+  async function decide() {
+    const go = document.getElementById("go");
+    go.disabled = true; go.textContent = "…";
+    let result;
+    try { result = await rpc("review_boost", { token, go_live: live }); } catch { go.disabled = false; go.textContent = "Try again"; return; }
+    fail({ active: "Live ✓ The venue has been told.", cancelled: "Cancelled. The venue has been told.",
+           already_active: "It's already live.", already_cancelled: "It was already cancelled.", already_ended: "It has already ended.",
+           invalid_link: "This link is invalid or has expired." }[result] || "Something went wrong. Try in the app.");
+  }
+
+  load();
+</script>
+</body>
+</html>
